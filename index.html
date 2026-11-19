@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>67周年慶 餐券核銷</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+  // 只有「獨立架設」（例如放到 GitHub Pages）時才需要填：Apps Script 網頁應用程式網址（…/exec）
+  // 直接從 Apps Script 網址開啟時，不用填。
+  var API_URL = 'https://script.google.com/macros/s/AKfycbxlI4Jj4qTg3g8jHpSIPet_H3xvscogIyviPlAivP1xwadudpqabfCCbweBVX_fWgaj/exec';
+</script>
+<style>
+  :root { --red:#8B1E2D; --gold:#C9A24B; --bg:#f4efe6; --ink:#222; --muted:#7a6a5a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+    font-family:'Microsoft JhengHei','PingFang TC','Noto Sans TC',sans-serif; }
+  header { background:var(--red); color:#fff; padding:14px 16px; text-align:center; }
+  header .sub { color:#E8C977; font-size:12px; letter-spacing:3px; }
+  header h1 { margin:4px 0 0; font-size:20px; }
+  main { max-width:520px; margin:0 auto; padding:16px; }
+  .card { background:#fff; border:1px solid #e6d9c2; border-radius:14px; padding:18px; margin-bottom:14px; }
+  label { display:block; font-size:14px; color:var(--muted); margin-bottom:6px; }
+  input[type=text], input[type=password] { width:100%; font-size:20px; padding:12px; border:2px solid #e6d9c2; border-radius:10px; letter-spacing:2px; }
+  input:focus { outline:none; border-color:var(--gold); }
+  button { font-family:inherit; font-size:17px; padding:12px 16px; border-radius:10px; border:0; cursor:pointer; }
+  .btn { background:var(--red); color:#fff; width:100%; margin-top:12px; }
+  .btn.ghost { background:#fff; color:var(--red); border:2px solid var(--red); }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  .err { color:#c0392b; font-size:14px; min-height:20px; margin-top:8px; }
+  .stats { display:flex; justify-content:space-around; text-align:center; }
+  .stats b { display:block; font-size:28px; color:var(--red); }
+  .stats span { font-size:13px; color:var(--muted); }
+  #reader { width:100%; border-radius:12px; overflow:hidden; background:#000; min-height:240px; }
+  #reader video { border-radius:12px; }
+  .hint { font-size:13px; color:var(--muted); text-align:center; margin-top:8px; }
+  .hidden { display:none !important; }
+
+  /* 結果畫面 */
+  #result { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    color:#fff; text-align:center; padding:24px; z-index:10; }
+  #result.success { background:#1e8449; }
+  #result.used { background:#d68910; }
+  #result.invalid { background:#b03a2e; }
+  #result .icon { font-size:84px; line-height:1; }
+  #result .title { font-size:32px; font-weight:bold; margin-top:10px; }
+  #result .dept { font-size:20px; margin-top:18px; opacity:.9; }
+  #result .name { font-size:44px; font-weight:bold; letter-spacing:4px; }
+  #result .meta { font-size:16px; margin-top:12px; opacity:.9; }
+  #result .tap { position:absolute; bottom:28px; font-size:14px; opacity:.8; }
+
+  /* 列印 */
+  #printView { background:#fff; }
+  .print-bar { max-width:900px; margin:0 auto; padding:16px; }
+  .print-bar label { display:inline; color:var(--ink); font-size:15px; }
+  .sheet { display:grid; grid-template-columns:repeat(2, 1fr); gap:6mm; max-width:190mm; margin:0 auto; padding:0 0 16px; }
+  .ticket { border:1.5px solid var(--gold); border-radius:8px; overflow:hidden; break-inside:avoid; page-break-inside:avoid; height:62mm; display:flex; }
+  .ticket .l { flex:1; padding:3mm 4mm; display:flex; flex-direction:column; }
+  .ticket .l { min-width:0; }
+  .ticket .r { width:34mm; flex:none; display:flex; flex-direction:column; align-items:center; justify-content:center; border-left:1.5px dashed #e6d9c2; }
+  .ticket .ev { background:var(--red); color:#fff; margin:-3mm -4mm 2mm; padding:2mm 4mm; font-size:10pt; font-weight:bold; white-space:nowrap; }
+  .ticket .ev small { display:block; color:#E8C977; font-size:8pt; font-weight:normal; letter-spacing:2px; }
+  .ticket .d { font-size:9pt; color:var(--muted); margin-top:1mm; }
+  .ticket .n { font-size:18pt; font-weight:bold; letter-spacing:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ticket .info { font-size:7pt; color:#555; margin-top:auto; line-height:1.45; }
+  .ticket .qr img, .ticket .qr canvas { width:29mm !important; height:29mm !important; }
+  .ticket .code { font-family:Consolas,monospace; font-size:8.5pt; color:var(--red); font-weight:bold; margin-top:1mm; }
+  @media print {
+    @page { size:A4; margin:10mm; }
+    body { background:#fff; }
+    .print-bar, header { display:none !important; }
+    .ticket { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .ticket .ev { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  }
+</style>
+</head>
+<body>
+<header id="hdr">
+  <div class="sub">TTRI · 67th ANNIVERSARY</div>
+  <h1>餐券核銷</h1>
+</header>
+
+<!-- 登入 -->
+<main id="loginView">
+  <div class="card">
+    <label for="pin">請輸入核銷密碼</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="●●●●●●">
+    <button class="btn" id="loginBtn">開始核銷</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+</main>
+
+<!-- 掃描 -->
+<main id="scanView" class="hidden">
+  <div class="card stats">
+    <div><b id="sRedeemed">0</b><span>已兌換</span></div>
+    <div><b id="sLeft">0</b><span>未兌換</span></div>
+    <div><b id="sTotal">0</b><span>報名人數</span></div>
+  </div>
+  <div class="card">
+    <div id="reader"></div>
+    <div class="hint" id="camHint">將 QR Code 對準框內即可自動核銷</div>
+    <button class="btn ghost" id="camBtn">開啟相機</button>
+  </div>
+  <div class="card">
+    <label for="manual">手動輸入兌換碼（或使用掃描槍）</label>
+    <div class="row">
+      <input id="manual" type="text" autocomplete="off" autocapitalize="characters" placeholder="T67-XXXXXX">
+    </div>
+    <button class="btn" id="manualBtn">核銷</button>
+  </div>
+  <div class="row">
+    <button class="btn ghost" id="toPrint">列印紙本餐券</button>
+    <button class="btn ghost" id="logout">登出</button>
+  </div>
+</main>
+
+<!-- 列印 -->
+<div id="printView" class="hidden">
+  <div class="print-bar">
+    <div class="card">
+      <div style="margin-bottom:10px;"><b>列印紙本餐券</b>（A4，每頁 8 張，剪下即可使用）</div>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;">
+        <label><input type="radio" name="pf" value="noEmail" checked> 只印「沒有 Email」的同仁</label>
+        <label><input type="radio" name="pf" value="all"> 全部同仁</label>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <button class="btn" id="doPrint">列印</button>
+        <button class="btn ghost" id="backScan">返回核銷</button>
+      </div>
+      <div class="hint" id="printCount"></div>
+    </div>
+  </div>
+  <div class="sheet" id="sheet"></div>
+</div>
+
+<!-- 結果 -->
+<div id="result" class="hidden">
+  <div class="icon" id="rIcon"></div>
+  <div class="title" id="rTitle"></div>
+  <div class="dept" id="rDept"></div>
+  <div class="name" id="rName"></div>
+  <div class="meta" id="rMeta"></div>
+  <div class="tap">點一下畫面繼續掃描</div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var pin = '';
+  var scanner = null, camOn = false, busy = false, lastCode = '', lastAt = 0, hideTimer = null;
+  var printData = null;
+
+  function store(k, v) { try { v === undefined ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) {} }
+  function load(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+
+  function callApi(action, params) {
+    params = params || {};
+    params.action = action;
+    params.pin = pin;
+    if (window.google && google.script && google.script.run) {
+      return new Promise(function (res, rej) {
+        google.script.run.withSuccessHandler(res).withFailureHandler(rej).api(action, params);
+      });
+    }
+    if (!API_URL) return Promise.reject(new Error('尚未設定 API_URL'));
+    return fetch(API_URL, { method: 'POST', body: JSON.stringify(params) }).then(function (r) { return r.json(); });
+  }
+
+  function show(view) {
+    ['loginView', 'scanView', 'printView'].forEach(function (v) { $(v).classList.toggle('hidden', v !== view); });
+    $('hdr').classList.toggle('hidden', view === 'printView');
+  }
+
+  function setStats(s) {
+    if (!s) return;
+    $('sRedeemed').textContent = s.redeemed;
+    $('sLeft').textContent = s.total - s.redeemed;
+    $('sTotal').textContent = s.total;
+  }
+
+  /* ---------- 登入 ---------- */
+  function login() {
+    pin = $('pin').value.trim();
+    if (!pin) { $('loginErr').textContent = '請輸入密碼'; return; }
+    $('loginBtn').disabled = true;
+    $('loginErr').textContent = '驗證中…';
+    callApi('login').then(function (r) {
+      $('loginBtn').disabled = false;
+      if (!r.ok) { $('loginErr').textContent = r.error; return; }
+      $('loginErr').textContent = '';
+      store('pin', pin);
+      setStats(r.stats);
+      show('scanView');
+      startCam();
+    }).catch(function (e) {
+      $('loginBtn').disabled = false;
+      $('loginErr').textContent = '連線失敗：' + (e.message || e);
+    });
+  }
+  $('loginBtn').onclick = login;
+  $('pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
+
+  $('logout').onclick = function () {
+    stopCam(); store('pin'); pin = ''; $('pin').value = ''; show('loginView');
+  };
+
+  /* ---------- 相機 ---------- */
+  function startCam() {
+    if (camOn || typeof Html5Qrcode === 'undefined') {
+      if (typeof Html5Qrcode === 'undefined') $('camHint').textContent = '掃描元件載入失敗，請改用手動輸入或重新整理';
+      return;
+    }
+    scanner = scanner || new Html5Qrcode('reader');
+    $('camHint').textContent = '相機啟動中…';
+    scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, onDecoded, function () {})
+      .then(function () {
+        camOn = true;
+        $('camBtn').textContent = '關閉相機';
+        $('camHint').textContent = '將 QR Code 對準框內即可自動核銷';
+      })
+      .catch(function (err) {
+        camOn = false;
+        $('camBtn').textContent = '開啟相機';
+        $('camHint').textContent = '無法開啟相機（' + err + '）。請允許相機權限，或改用下方手動輸入。';
+      });
+  }
+  function stopCam() {
+    if (scanner && camOn) scanner.stop().catch(function () {});
+    camOn = false;
+    $('camBtn').textContent = '開啟相機';
+  }
+  $('camBtn').onclick = function () { camOn ? stopCam() : startCam(); };
+
+  function onDecoded(text) {
+    var code = String(text || '').trim().toUpperCase();
+    var now = Date.now();
+    if (busy || (code === lastCode && now - lastAt < 4000)) return;
+    lastCode = code; lastAt = now;
+    redeem(code);
+  }
+
+  /* ---------- 核銷 ---------- */
+  function redeem(code) {
+    if (!code) return;
+    busy = true;
+    callApi('redeem', { code: code }).then(function (r) {
+      if (!r.ok) { showResult('invalid', '✕', r.error, '', '', ''); return; }
+      setStats(r.stats);
+      if (r.result === 'success') showResult('success', '✓', '兌換成功', r.dept, r.name, r.code);
+      else if (r.result === 'used') showResult('used', '!', '此券已兌換過', r.dept, r.name, '兌換時間：' + r.time);
+      else showResult('invalid', '✕', '查無此兌換碼', '', '', r.code);
+    }).catch(function (e) {
+      showResult('invalid', '✕', '連線失敗', '', '', '請確認網路後再試一次');
+    });
+  }
+  $('manualBtn').onclick = function () {
+    var v = $('manual').value.trim().toUpperCase();
+    if (v && v.indexOf('T67-') !== 0 && /^[A-Z0-9]{6}$/.test(v)) v = 'T67-' + v; // 只輸入後 6 碼也可以
+    $('manual').value = '';
+    redeem(v);
+  };
+  $('manual').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('manualBtn').click(); });
+
+  function showResult(type, icon, title, dept, name, meta) {
+    $('result').className = type;
+    $('rIcon').textContent = icon;
+    $('rTitle').textContent = title;
+    $('rDept').textContent = dept || '';
+    $('rName').textContent = name || '';
+    $('rMeta').textContent = meta || '';
+    beep(type === 'success');
+    if (navigator.vibrate) navigator.vibrate(type === 'success' ? 120 : [200, 100, 200]);
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideResult, type === 'success' ? 2200 : 4000);
+  }
+  function hideResult() { $('result').className = 'hidden'; busy = false; }
+  $('result').onclick = function () { clearTimeout(hideTimer); hideResult(); };
+
+  var actx = null;
+  function beep(ok) {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      var tones = ok ? [[880, 0, .15]] : [[300, 0, .18], [300, .25, .18]];
+      tones.forEach(function (t) {
+        var o = actx.createOscillator(), g = actx.createGain();
+        o.frequency.value = t[0]; o.connect(g); g.connect(actx.destination);
+        g.gain.value = .25;
+        o.start(actx.currentTime + t[1]); o.stop(actx.currentTime + t[1] + t[2]);
+      });
+    } catch (e) {}
+  }
+
+  /* ---------- 列印 ---------- */
+  $('toPrint').onclick = function () {
+    stopCam();
+    show('printView');
+    $('sheet').innerHTML = '';
+    $('printCount').textContent = '讀取名單中…';
+    callApi('list').then(function (r) {
+      if (!r.ok) { $('printCount').textContent = r.error; return; }
+      printData = r;
+      renderPrint();
+    }).catch(function (e) { $('printCount').textContent = '連線失敗：' + (e.message || e); });
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=pf]'), function (el) { el.onchange = renderPrint; });
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+
+  function renderPrint() {
+    if (!printData) return;
+    var onlyNoEmail = document.querySelector('input[name=pf]:checked').value === 'noEmail';
+    var c = printData.cfg;
+    var list = printData.people.filter(function (p) { return !onlyNoEmail || !p.hasEmail; });
+    $('printCount').textContent = '共 ' + list.length + ' 張' + (list.length ? '' : '（沒有符合條件的同仁）');
+    var sheet = $('sheet');
+    sheet.innerHTML = '';
+    list.forEach(function (p) {
+      var t = document.createElement('div');
+      t.className = 'ticket';
+      t.innerHTML =
+        '<div class="l">' +
+          '<div class="ev">' + esc(c['活動名稱']) + '<small>' + esc(c['餐券名稱']) + '</small></div>' +
+          '<div class="d">' + esc(p.dept) + '</div>' +
+          '<div class="n">' + esc(p.name) + '</div>' +
+          '<div class="info">' +
+            (c['活動日期'] ? '日期：' + esc(c['活動日期']) + '<br>' : '') +
+            (c['兌換時間'] ? '時間：' + esc(c['兌換時間']) + '<br>' : '') +
+            (c['兌換地點'] ? '地點：' + esc(c['兌換地點']) + '<br>' : '') +
+            '限本人使用一次' +
+          '</div>' +
+        '</div>' +
+        '<div class="r"><div class="qr"></div><div class="code">' + esc(p.code) + '</div></div>';
+      sheet.appendChild(t);
+      if (typeof QRCode !== 'undefined') {
+        new QRCode(t.querySelector('.qr'), { text: p.code, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+      }
+    });
+  }
+  $('doPrint').onclick = function () { window.print(); };
+  $('backScan').onclick = function () { show('scanView'); startCam(); };
+
+  /* ---------- 自動登入（同一個分頁重新整理時） ---------- */
+  var saved = load('pin');
+  if (saved) { $('pin').value = saved; login(); }
+})();
+</script>
+</body>
+</html>
