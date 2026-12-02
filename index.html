@@ -143,7 +143,7 @@
   <div class="dept" id="rDept"></div>
   <div class="name" id="rName"></div>
   <div class="meta" id="rMeta"></div>
-  <div class="tap">點一下畫面繼續掃描</div>
+  <div class="tap">稍後自動回到掃描（點畫面可立即繼續）</div>
 </div>
 
 <script>
@@ -278,7 +278,7 @@
     var optimistic = !!p;
     if (optimistic) {
       pendingCode = code;
-      showResult('success', '✓', '兌換成功', p.dept, p.name, code, true);
+      showResult('success', '✓', '兌換成功', p.dept, p.name, code);
       clearTimeout(confirmTimer);
       confirmTimer = setTimeout(function () {
         if (pendingCode === code) $('rMeta').textContent = code + '（網路較慢，仍在確認…）';
@@ -295,7 +295,6 @@
         doneHere[code] = r.time;
         if (!optimistic) showResult('success', '✓', '兌換成功', r.dept, r.name, r.code);
         else if (stillShowing) $('rMeta').textContent = code;
-        if (optimistic) armHide(2200);
       } else if (r.result === 'used') {
         doneHere[code] = r.time;
         showResult('used', '!', '此券已兌換過', r.dept, r.name, '兌換時間：' + r.time);
@@ -333,26 +332,81 @@
     beep(type === 'success');
     if (navigator.vibrate) navigator.vibrate(type === 'success' ? 120 : [200, 100, 200]);
     clearTimeout(hideTimer);
-    if (!waitConfirm) hideTimer = setTimeout(hideResult, type === 'success' ? 2200 : 4000);
+    // 自動回到掃描：成功 1.5 秒、重複/錯誤 3 秒（點畫面可立即繼續）
+    if (!waitConfirm) hideTimer = setTimeout(hideResult, type === 'success' ? 1500 : 3000);
   }
   function hideResult() { $('result').className = 'hidden'; busy = false; }
   $('result').onclick = function () { clearTimeout(hideTimer); hideResult(); };
 
-  // 聲音：手機（尤其 iPhone）要使用者先點過畫面才允許發聲，所以在點按鈕/畫面時先「解鎖」
-  var actx = null;
+  // 聲音：
+  // 1) 用 <audio> 播放事先產生的音檔（iPhone 靜音鍵開著也會響，Web Audio 則會被消音）
+  // 2) 手機要使用者先點過畫面才允許發聲，所以在點按鈕/畫面時先「解鎖」
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+
+  function makeWav(tones) { // tones: [[頻率, 開始秒, 長度秒, 音量]]
+    var rate = 22050, total = 0;
+    tones.forEach(function (t) { total = Math.max(total, t[1] + t[2]); });
+    var n = Math.ceil((total + .05) * rate), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    function s(o, str) { for (var i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); }
+    s(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); s(8, 'WAVE'); s(12, 'fmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    s(36, 'data'); v.setUint32(40, n * 2, true);
+    for (var i = 0; i < n; i++) {
+      var x = i / rate, y = 0;
+      tones.forEach(function (t) {
+        var d = x - t[1];
+        if (d < 0 || d > t[2]) return;
+        var env = Math.min(1, d / .005) * Math.min(1, (t[2] - d) / .03);
+        y += Math.sin(2 * Math.PI * t[0] * d) * env * t[3];
+      });
+      v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, y)) * 32767, true);
+    }
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+  var sndOk = null, sndBad = null;
+  try {
+    sndOk = new Audio(makeWav([[1046, 0, .12, .9], [1568, .12, .25, .9]]));       // 叮咚
+    sndBad = new Audio(makeWav([[300, 0, .2, .9], [300, .3, .2, .9]]));           // 嗶嗶
+    sndOk.preload = sndBad.preload = 'auto';
+  } catch (e) {}
+
+  var actx = null, unlocked = false;
   function unlockAudio() {
+    if (unlocked) return;
+    [sndOk, sndBad].forEach(function (a) {
+      if (!a) return;
+      try {
+        a.muted = true;
+        var pr = a.play();
+        var done = function () { a.pause(); a.currentTime = 0; a.muted = false; };
+        if (pr && pr.then) pr.then(function () { done(); unlocked = true; }).catch(function () { a.muted = false; });
+        else done();
+      } catch (e) {}
+    });
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       if (actx.state === 'suspended') actx.resume();
-      var o = actx.createOscillator(), g = actx.createGain();
-      g.gain.value = 0; o.connect(g); g.connect(actx.destination);
-      o.start(); o.stop(actx.currentTime + .01);
     } catch (e) {}
   }
   document.addEventListener('touchstart', unlockAudio, { passive: true });
+  document.addEventListener('touchend', unlockAudio, { passive: true });
   document.addEventListener('click', unlockAudio);
 
   function beep(ok) {
+    var a = ok ? sndOk : sndBad;
+    if (a) {
+      try {
+        a.currentTime = 0;
+        var pr = a.play();
+        if (pr && pr.catch) pr.catch(function () { beepWebAudio(ok); });
+        return;
+      } catch (e) {}
+    }
+    beepWebAudio(ok);
+  }
+
+  function beepWebAudio(ok) {
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       if (actx.state === 'suspended') actx.resume();
