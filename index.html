@@ -80,6 +80,7 @@
 <header id="hdr">
   <div class="sub">TTRI · 67th ANNIVERSARY</div>
   <h1>餐券核銷</h1>
+  <div style="font-size:11px;opacity:.7;margin-top:2px;">版本 3（自動回到掃描）</div>
 </header>
 
 <!-- 登入 -->
@@ -335,13 +336,33 @@
     // 自動回到掃描：成功 1.5 秒、重複/錯誤 3 秒（點畫面可立即繼續）
     if (!waitConfirm) hideTimer = setTimeout(hideResult, type === 'success' ? 1500 : 3000);
   }
-  function hideResult() { $('result').className = 'hidden'; busy = false; }
+  function hideResult() {
+    $('result').className = 'hidden';
+    busy = false;
+    keepCamAlive();
+  }
+  // 回到掃描時確認相機還在動（iPhone 播放聲音後偶爾會讓相機畫面停住）
+  function keepCamAlive() {
+    try {
+      var v = document.querySelector('#reader video');
+      if (v && v.paused) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+      if (scanner && camOn && scanner.getState) {
+        var st = scanner.getState(); // 2 = 掃描中, 3 = 暫停
+        if (st === 3) scanner.resume();
+        else if (st !== 2) { camOn = false; startCam(); }
+      }
+    } catch (e) {}
+  }
+  setInterval(function () { if (!busy && $('result').className === 'hidden') keepCamAlive(); }, 2000);
+  // 保險：結果畫面最多停 5 秒就一定回到掃描
+  setInterval(function () {
+    if ($('result').className !== 'hidden' && Date.now() - shownAt > 5000) hideResult();
+  }, 500);
   $('result').onclick = function () { clearTimeout(hideTimer); hideResult(); };
 
   // 聲音：
   // 1) 用 <audio> 播放事先產生的音檔（iPhone 靜音鍵開著也會響，Web Audio 則會被消音）
   // 2) 手機要使用者先點過畫面才允許發聲，所以在點按鈕/畫面時先「解鎖」
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
 
   function makeWav(tones) { // tones: [[頻率, 開始秒, 長度秒, 音量]]
     var rate = 22050, total = 0;
