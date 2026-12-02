@@ -80,8 +80,14 @@
 <header id="hdr">
   <div class="sub">TTRI · 67th ANNIVERSARY</div>
   <h1>餐券核銷</h1>
-  <div style="font-size:11px;opacity:.7;margin-top:2px;">版本 3（自動回到掃描）</div>
+  <div style="font-size:11px;opacity:.7;margin-top:2px;">版本 4（自動回到掃描）</div>
 </header>
+<div id="inapp" class="hidden" style="background:#fff3cd;color:#7a5200;padding:14px 16px;font-size:16px;line-height:1.6;border-bottom:2px solid #e0b84a;">
+  <b>⚠️ 目前在 LINE／Facebook 裡開啟，相機可能無法使用</b><br>
+  <span id="inappHow"></span><br>
+  <button id="copyUrl" style="margin-top:8px;font-size:15px;padding:8px 14px;border-radius:8px;border:1px solid #c9a24b;background:#fff;">複製網址</button>
+  <span id="copyMsg" style="font-size:14px;margin-left:6px;"></span>
+</div>
 
 <!-- 登入 -->
 <main id="loginView">
@@ -153,6 +159,27 @@
   var pin = '';
   var scanner = null, camOn = false, busy = false, lastCode = '', lastAt = 0, hideTimer = null;
   var printData = null;
+
+  // 偵測 LINE / Facebook / Instagram 等 App 內建瀏覽器（相機常被擋）
+  var ua = navigator.userAgent || '';
+  var isLine = /\bLine\//i.test(ua);
+  var isInApp = isLine || /FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|WhatsApp/i.test(ua);
+  var cleanUrl = location.origin + location.pathname + '?v=4';
+  if (isLine && !/openExternalBrowser=1/.test(location.search)) {
+    // LINE 支援這個參數：自動改用手機的 Safari / Chrome 開啟
+    location.replace(cleanUrl + '&openExternalBrowser=1');
+  }
+  if (isInApp) {
+    var iosDev = /iPhone|iPad|iPod/i.test(ua);
+    $('inapp').classList.remove('hidden');
+    $('inappHow').textContent = '請點右上角（或右下角）「⋯」選「用瀏覽器開啟」，或按下方「複製網址」，貼到 ' +
+      (iosDev ? 'Safari' : 'Chrome') + ' 開啟。';
+    $('copyUrl').onclick = function () {
+      var done = function () { $('copyMsg').textContent = '已複製，請貼到瀏覽器'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cleanUrl).then(done, function () { prompt('請長按複製網址', cleanUrl); });
+      else prompt('請長按複製網址', cleanUrl);
+    };
+  }
   // 名單快取：登入後下載到手機，掃到就能立刻顯示結果，背景再跟試算表確認
   var people = {};      // 兌換碼 → { dept, name }
   var doneHere = {};    // 這支手機已確認兌換過的碼 → 兌換時間
@@ -244,7 +271,12 @@
       .catch(function (err) {
         camOn = false;
         $('camBtn').textContent = '開啟相機';
-        $('camHint').textContent = '無法開啟相機（' + err + '）。請允許相機權限，或改用下方手動輸入。';
+        var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        $('camHint').innerHTML = '<b style="color:#b03a2e">無法開啟相機</b><br>' +
+          (isInApp ? '請改用 ' + (ios ? 'Safari' : 'Chrome') + ' 開啟這個網址（見最上方黃色說明）。'
+            : ios ? '請到 iPhone「設定 → Safari → 相機」改成「允許」，回來重新整理；或點網址列左邊「ᴀA」→「網站設定」→ 相機「允許」。'
+                  : '請點網址列左邊的鎖頭圖示 →「權限」→ 相機「允許」，再重新整理。') +
+          '<br>也可以先用下方「手動輸入兌換碼」。';
       });
   }
   function stopCam() {
