@@ -152,6 +152,20 @@
   var pin = '';
   var scanner = null, camOn = false, busy = false, lastCode = '', lastAt = 0, hideTimer = null;
   var printData = null;
+  // 名單快取：登入後下載到手機，掃到就能立刻顯示結果，背景再跟試算表確認
+  var people = {};      // 兌換碼 → { dept, name }
+  var doneHere = {};    // 這支手機已確認兌換過的碼 → 兌換時間
+  var pendingCode = '', confirmTimer = null;
+
+  function loadPeople() {
+    callApi('list').then(function (r) {
+      if (!r || !r.ok) return;
+      printData = r;
+      var m = {};
+      r.people.forEach(function (p) { if (p.code) m[String(p.code).replace(/\s+/g, '').toUpperCase()] = { dept: p.dept, name: p.name }; });
+      people = m;
+    }).catch(function () {});
+  }
 
   function store(k, v) { try { v === undefined ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) {} }
   function load(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
@@ -195,6 +209,7 @@
       setStats(r.stats);
       show('scanView');
       startCam();
+      loadPeople();
     }).catch(function (e) {
       $('loginBtn').disabled = false;
       $('loginErr').textContent = '連線失敗：' + (e.message || e);
@@ -213,9 +228,13 @@
       if (typeof Html5Qrcode === 'undefined') $('camHint').textContent = '掃描元件載入失敗，請改用手動輸入或重新整理';
       return;
     }
-    scanner = scanner || new Html5Qrcode('reader');
+    scanner = scanner || new Html5Qrcode('reader', {
+      formatsToSupport: (typeof Html5QrcodeSupportedFormats !== 'undefined') ? [Html5QrcodeSupportedFormats.QR_CODE] : undefined,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+      verbose: false
+    });
     $('camHint').textContent = '相機啟動中…';
-    scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 230, height: 230 } }, onDecoded, function () {})
+    scanner.start({ facingMode: 'environment' }, { fps: 25, qrbox: { width: 250, height: 250 } }, onDecoded, function () {})
       .then(function () {
         camOn = true;
         $('camBtn').textContent = '關閉相機';
@@ -244,17 +263,55 @@
 
   /* ---------- 核銷 ---------- */
   function redeem(code) {
+    code = String(code || '').replace(/\s+/g, '').toUpperCase();
     if (!code) return;
     busy = true;
+    var p = people[code];
+
+    // 這支手機剛核銷過 → 立刻顯示「已兌換過」
+    if (doneHere[code] && p) {
+      showResult('used', '!', '此券已兌換過', p.dept, p.name, '兌換時間：' + doneHere[code]);
+      return;
+    }
+
+    // 名單裡有這張券 → 先立刻顯示成功，背景再跟試算表確認
+    var optimistic = !!p;
+    if (optimistic) {
+      pendingCode = code;
+      showResult('success', '✓', '兌換成功', p.dept, p.name, code, true);
+      clearTimeout(confirmTimer);
+      confirmTimer = setTimeout(function () {
+        if (pendingCode === code) $('rMeta').textContent = code + '（網路較慢，仍在確認…）';
+      }, 6000);
+    }
+
     callApi('redeem', { code: code }).then(function (r) {
+      var stillShowing = pendingCode === code;
+      if (optimistic) { pendingCode = ''; clearTimeout(confirmTimer); }
       if (!r.ok) { showResult('invalid', '✕', r.error, '', '', ''); return; }
       setStats(r.stats);
-      if (r.result === 'success') showResult('success', '✓', '兌換成功', r.dept, r.name, r.code);
-      else if (r.result === 'used') showResult('used', '!', '此券已兌換過', r.dept, r.name, '兌換時間：' + r.time);
-      else showResult('invalid', '✕', '查無此兌換碼', '', '', r.code);
+      if (r.dept || r.name) people[code] = { dept: r.dept, name: r.name };
+      if (r.result === 'success') {
+        doneHere[code] = r.time;
+        if (!optimistic) showResult('success', '✓', '兌換成功', r.dept, r.name, r.code);
+        else if (stillShowing) $('rMeta').textContent = code;
+        if (optimistic) armHide(2200);
+      } else if (r.result === 'used') {
+        doneHere[code] = r.time;
+        showResult('used', '!', '此券已兌換過', r.dept, r.name, '兌換時間：' + r.time);
+      } else {
+        showResult('invalid', '✕', '查無此兌換碼', '', '', r.code);
+      }
     }).catch(function (e) {
-      showResult('invalid', '✕', '連線失敗', '', '', '請確認網路後再試一次');
+      if (optimistic) { pendingCode = ''; clearTimeout(confirmTimer); }
+      showResult('invalid', '✕', '連線失敗', p ? p.dept : '', p ? p.name : '', '這張券「尚未」核銷，請確認網路後再掃一次');
     });
+  }
+  // 成功畫面：確認完成且至少顯示 2.2 秒後才自動關閉
+  var shownAt = 0;
+  function armHide(minMs) {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideResult, Math.max(0, minMs - (Date.now() - shownAt)));
   }
   $('manualBtn').onclick = function () {
     var v = $('manual').value.trim().toUpperCase();
@@ -264,7 +321,9 @@
   };
   $('manual').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('manualBtn').click(); });
 
-  function showResult(type, icon, title, dept, name, meta) {
+  function showResult(type, icon, title, dept, name, meta, waitConfirm) {
+    shownAt = Date.now();
+    busy = true;
     $('result').className = type;
     $('rIcon').textContent = icon;
     $('rTitle').textContent = title;
@@ -274,21 +333,41 @@
     beep(type === 'success');
     if (navigator.vibrate) navigator.vibrate(type === 'success' ? 120 : [200, 100, 200]);
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(hideResult, type === 'success' ? 2200 : 4000);
+    if (!waitConfirm) hideTimer = setTimeout(hideResult, type === 'success' ? 2200 : 4000);
   }
   function hideResult() { $('result').className = 'hidden'; busy = false; }
   $('result').onclick = function () { clearTimeout(hideTimer); hideResult(); };
 
+  // 聲音：手機（尤其 iPhone）要使用者先點過畫面才允許發聲，所以在點按鈕/畫面時先「解鎖」
   var actx = null;
+  function unlockAudio() {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      var o = actx.createOscillator(), g = actx.createGain();
+      g.gain.value = 0; o.connect(g); g.connect(actx.destination);
+      o.start(); o.stop(actx.currentTime + .01);
+    } catch (e) {}
+  }
+  document.addEventListener('touchstart', unlockAudio, { passive: true });
+  document.addEventListener('click', unlockAudio);
+
   function beep(ok) {
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      var tones = ok ? [[880, 0, .15]] : [[300, 0, .18], [300, .25, .18]];
+      if (actx.state === 'suspended') actx.resume();
+      // 成功：清脆「叮咚」兩聲高音；失敗/重複：兩聲低沉「嗶嗶」
+      var tones = ok ? [[1046, 0, .12, 'sine'], [1568, .12, .22, 'sine']]
+                     : [[260, 0, .22, 'square'], [260, .3, .22, 'square']];
       tones.forEach(function (t) {
         var o = actx.createOscillator(), g = actx.createGain();
-        o.frequency.value = t[0]; o.connect(g); g.connect(actx.destination);
-        g.gain.value = .25;
-        o.start(actx.currentTime + t[1]); o.stop(actx.currentTime + t[1] + t[2]);
+        var st = actx.currentTime + t[1], en = st + t[2];
+        o.type = t[3]; o.frequency.value = t[0];
+        o.connect(g); g.connect(actx.destination);
+        g.gain.setValueAtTime(.0001, st);
+        g.gain.exponentialRampToValueAtTime(ok ? .6 : .35, st + .01);
+        g.gain.exponentialRampToValueAtTime(.0001, en);
+        o.start(st); o.stop(en + .02);
       });
     } catch (e) {}
   }
